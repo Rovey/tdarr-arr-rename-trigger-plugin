@@ -1,13 +1,15 @@
 'use strict';
 
-// How `rescan_wait_seconds` is read. Tdarr sends the value as a string, and a
-// value it cannot make sense of must fall back to the declared 15 s default
-// rather than silently meaning "never wait".
+// How `rescan_wait_seconds` is read. Tdarr casts inputs by their declared
+// `type`: a 'number' input goes through Number(), so a mistyped value ("abc",
+// "20s") would arrive as 0 — indistinguishable from an explicit 0, which means
+// "never wait". The input is therefore declared as a string, and the parser
+// falls back to the declared 15 s default for anything it cannot read.
 
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 
-const { runPlugin, jsonHeaders } = require('./helpers/plugin-harness');
+const { loadPlugin, runPlugin, jsonHeaders } = require('./helpers/plugin-harness');
 
 const RADARR_HOST = 'http://radarr.test:7878';
 const RADARR_KEY = 'test-radarr-key';
@@ -62,43 +64,45 @@ const WAITED_CALLS = [
   { method: 'GET', url: `${RADARR_HOST}/api/v3/rename?movieId=7`, options: getOptions(RADARR_KEY, 10000) },
 ];
 
-test('waits for the rescan when rescan_wait_seconds is a number', () => {
-  const { response, calls } = runWithWait(15);
+test('the wait parser falls back to 15 s for everything it cannot read', () => {
+  const { parseRescanWaitSeconds } = loadPlugin();
 
-  assert.equal(response.infoLog, WAITED_LOG);
-  assert.deepEqual(calls, WAITED_CALLS);
+  assert.equal(parseRescanWaitSeconds('15'), 15);
+  assert.equal(parseRescanWaitSeconds(30), 30);
+  assert.equal(parseRescanWaitSeconds('0'), 0);
+  assert.equal(parseRescanWaitSeconds(0), 0);
+  // A trailing unit is read as its leading number rather than rejected.
+  assert.equal(parseRescanWaitSeconds('20s'), 20);
+
+  for (const bad of ['abc', '', '  ', undefined, null, -5, 'NaN']) {
+    assert.equal(parseRescanWaitSeconds(bad), 15, `expected the default for ${JSON.stringify(bad)}`);
+  }
 });
 
-test('waits the default 15 seconds when rescan_wait_seconds is not a number', () => {
-  const { response, calls } = runWithWait('abc');
+test('rescan_wait_seconds is declared as a string so Tdarr does not cast it', () => {
+  const input = loadPlugin().details().Inputs.find((entry) => entry.name === 'rescan_wait_seconds');
 
-  assert.equal(response.infoLog, WAITED_LOG);
-  assert.deepEqual(calls, WAITED_CALLS);
+  assert.equal(input.type, 'string');
+  assert.equal(input.defaultValue, '15');
+  assert.equal(input.inputUI.type, 'text');
 });
 
-test('waits the default 15 seconds when rescan_wait_seconds is an empty string', () => {
-  const { response, calls } = runWithWait('');
-
-  assert.equal(response.infoLog, WAITED_LOG);
-  assert.deepEqual(calls, WAITED_CALLS);
-});
-
-test('waits the default 15 seconds when rescan_wait_seconds is negative', () => {
-  const { response, calls } = runWithWait(-5);
-
-  assert.equal(response.infoLog, WAITED_LOG);
-  assert.deepEqual(calls, WAITED_CALLS);
-});
-
-test('reads a numeric string as seconds', () => {
+test('waits for the rescan and reports the outcome', () => {
   const { response, calls } = runWithWait('15');
 
   assert.equal(response.infoLog, WAITED_LOG);
   assert.deepEqual(calls, WAITED_CALLS);
 });
 
+test('a mistyped wait survives Tdarr and waits the default instead of never waiting', () => {
+  const { response, calls } = runWithWait('abc');
+
+  assert.equal(response.infoLog, WAITED_LOG);
+  assert.deepEqual(calls, WAITED_CALLS);
+});
+
 test('says it did not wait when rescan_wait_seconds is 0', () => {
-  const { response, calls } = runWithWait(0);
+  const { response, calls } = runWithWait('0');
 
   assert.equal(
     response.infoLog,
@@ -107,10 +111,4 @@ test('says it did not wait when rescan_wait_seconds is 0', () => {
     + ' — rename deferred to a later run.\n',
   );
   assert.deepEqual(calls, WAITED_CALLS.slice(0, 3));
-});
-
-test('says it did not wait when rescan_wait_seconds is the string 0', () => {
-  const { response } = runWithWait('0');
-
-  assert.match(response.infoLog, /Not waiting for the rescan \(rescan_wait_seconds = 0\)/);
 });

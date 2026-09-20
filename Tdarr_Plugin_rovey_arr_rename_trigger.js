@@ -128,18 +128,6 @@ const details = () => ({
     ],
 });
 
-// Tdarr reads these fields off the object plugin() returns; this plugin only
-// ever appends to infoLog and leaves the transcode fields untouched.
-const createResponse = () => ({
-    processFile: false,
-    preset: '',
-    container: '.mkv',
-    handBrakeMode: false,
-    FFmpegMode: false,
-    reQueueAfter: false,
-    infoLog: '',
-});
-
 // Tdarr's classic plugin API is synchronous: plugin() has to return the finished
 // response object, so every wait below blocks the worker thread on purpose.
 const sleepSync = (ms) => {
@@ -195,12 +183,8 @@ const createApiKeyResolver = (log) => {
 // number means the wait was never configured, so it falls back to the declared
 // default instead of 0, which would silently mean "never wait".
 const parseRescanWaitSeconds = (value) => {
-    const raw = value === undefined || value === null ? '' : String(value).trim();
-    const seconds = typeof value === 'number' ? value : parseInt(raw, 10);
-    if (!Number.isFinite(seconds) || seconds < 0) {
-        return RESCAN_WAIT_DEFAULT_SECONDS;
-    }
-    return seconds;
+    const seconds = parseInt(String(value === undefined || value === null ? '' : value).trim(), 10);
+    return Number.isFinite(seconds) && seconds >= 0 ? seconds : RESCAN_WAIT_DEFAULT_SECONDS;
 };
 
 // Poll a queued *arr command until it finishes (or timeout). Without this,
@@ -230,30 +214,15 @@ const waitForCommand = (request, log, host, apiKey, commandId, label, timeoutMs)
     return false;
 };
 
-// Radarr stores the exact file path of the movie file. Kept as a for..of loop
-// so a non-array payload fails with the same TypeError text as before.
-const findMovieByPath = (allMovies, path) => {
-    for (const movie of allMovies) {
-        if (movie.movieFile && movie.movieFile.path === path) {
-            return movie;
-        }
-    }
-    return null;
-};
+// Radarr stores the exact file path of the movie file.
+const findMovieByPath = (allMovies, path) => allMovies
+    .find((movie) => movie.movieFile && movie.movieFile.path === path) || null;
 
 // The episode always lives under the series' root folder, so a prefix match on
 // series.path finds the show without the per-series episodefile calls (up to
 // ~90 sequential requests) this used to do.
-const findSeriesByPath = (allSeries, path) => {
-    for (const series of allSeries) {
-        if (!series.path) continue;
-        const folder = series.path.endsWith('/') ? series.path : `${series.path}/`;
-        if (path.startsWith(folder)) {
-            return series;
-        }
-    }
-    return null;
-};
+const findSeriesByPath = (allSeries, path) => allSeries
+    .find((series) => series.path && path.startsWith(series.path.replace(/\/?$/, '/'))) || null;
 
 // The captured tmdb/tvdb digits are strings; the *arr fields are numbers.
 const ID_MATCHERS = {
@@ -262,10 +231,7 @@ const ID_MATCHERS = {
     tvdb: (value) => (item) => item.tvdbId === parseInt(value, 10),
 };
 
-// Split per service so a non-array payload names the same variable in the
-// TypeError as before.
-const findMovieById = (allMovies, idName, value) => allMovies.find(ID_MATCHERS[idName](value));
-const findSeriesById = (allSeries, idName, value) => allSeries.find(ID_MATCHERS[idName](value));
+const findById = (items, idName, value) => items.find(ID_MATCHERS[idName](value));
 
 // Radarr and Sonarr run the same "probe pending renames -> optional rescan ->
 // wait -> probe again -> fire rename" flow; only the endpoints, command names,
@@ -273,7 +239,6 @@ const findSeriesById = (allSeries, idName, value) => allSeries.find(ID_MATCHERS[
 const RADARR = {
     name: 'Radarr',
     entity: 'movie',
-    listResource: 'movie',
     idParam: 'movieId',
     renameIdsField: 'movieIds',
     rescanCommand: 'RescanMovie',
@@ -281,15 +246,12 @@ const RADARR = {
     lookupLine: '[RenameTrigger] Looking up movie by file path...\n',
     pathMatchLabel: 'Found movie by file path',
     findByPath: findMovieByPath,
-    findById: findMovieById,
     idOrder: ['imdb', 'tmdb'],
-    idNames: 'imdb/tmdb',
 };
 
 const SONARR = {
     name: 'Sonarr',
     entity: 'series',
-    listResource: 'series',
     idParam: 'seriesId',
     renameIdsField: 'seriesIds',
     rescanCommand: 'RescanSeries',
@@ -297,9 +259,7 @@ const SONARR = {
     lookupLine: '[RenameTrigger] Looking up series by episode file path...\n',
     pathMatchLabel: 'Matched series folder',
     findByPath: findSeriesByPath,
-    findById: findSeriesById,
     idOrder: ['tvdb', 'imdb', 'tmdb'],
-    idNames: 'tvdb/tmdb/imdb',
 };
 
 const readSettings = (inputs, log) => {
@@ -339,23 +299,6 @@ const selectTargets = (log, settings, path) => {
     return targets;
 };
 
-const logNoServiceMatch = (log, settings) => {
-    log('[RenameTrigger] Path does not match any enabled service. Skipping.\n');
-    log(`[RenameTrigger] Radarr enabled: ${settings.radarr.enabled}, path check: '${settings.radarr.pathContains}'\n`);
-    log(`[RenameTrigger] Sonarr enabled: ${settings.sonarr.enabled}, path check: '${settings.sonarr.pathContains}'\n`);
-};
-
-// Everything the per-service flow needs, so the helpers below take one object
-// instead of six positional arguments.
-const createContext = (request, log, path, settings) => ({
-    request,
-    log,
-    path,
-    ids: extractIds(path),
-    refreshFirst: settings.refreshFirst,
-    rescanWaitMs: settings.rescanWaitMs,
-});
-
 const findEntity = (context, target, items) => {
     const byPath = target.findByPath(items, context.path);
     if (byPath) {
@@ -364,7 +307,7 @@ const findEntity = (context, target, items) => {
     }
 
     if (!target.idOrder.some((idName) => context.ids[idName])) {
-        context.log(`[RenameTrigger] No ${target.idNames} ID found and file not in ${target.name}.\n`);
+        context.log(`[RenameTrigger] No ${target.idOrder.join('/')} ID found and file not in ${target.name}.\n`);
         return null;
     }
 
@@ -374,7 +317,7 @@ const findEntity = (context, target, items) => {
     context.log(`[RenameTrigger] File not found by path, trying ID match against ${target.entity} list...\n`);
     for (const idName of target.idOrder) {
         const value = context.ids[idName];
-        const match = value ? target.findById(items, idName, value) : undefined;
+        const match = value ? findById(items, idName, value) : undefined;
         if (match) {
             context.log(`[RenameTrigger] Found ${target.entity} by ID: ${match.title} (id=${match.id})\n`);
             return match;
@@ -456,7 +399,7 @@ const processTarget = (context, target) => {
     context.log(`[RenameTrigger] Processing with ${target.name} at ${target.host}\n`);
     context.log(target.lookupLine);
 
-    const listRes = context.request('GET', `${target.host}/api/v3/${target.listResource}`, {
+    const listRes = context.request('GET', `${target.host}/api/v3/${target.entity}`, {
         headers: { 'X-Api-Key': target.apiKey },
         timeout: 15000,
     });
@@ -489,7 +432,17 @@ const plugin = (file, librarySettings, inputs, otherArguments) => {
     // eslint-disable-next-line no-unused-vars,no-param-reassign
     inputs = lib.loadDefaultValues(inputs, details);
 
-    const response = createResponse();
+    // Tdarr reads these fields off the object plugin() returns; this plugin only
+    // ever appends to infoLog and leaves the transcode fields untouched.
+    const response = {
+        processFile: false,
+        preset: '',
+        container: '.mkv',
+        handBrakeMode: false,
+        FFmpegMode: false,
+        reQueueAfter: false,
+        infoLog: '',
+    };
     const request = require('sync-request');
     const log = (line) => {
         response.infoLog += line;
@@ -507,12 +460,17 @@ const plugin = (file, librarySettings, inputs, otherArguments) => {
 
     const targets = selectTargets(log, settings, path);
     if (targets.length === 0) {
-        logNoServiceMatch(log, settings);
+        log('[RenameTrigger] Path does not match any enabled service. Skipping.\n');
+        log(`[RenameTrigger] Radarr enabled: ${settings.radarr.enabled}, path check: '${settings.radarr.pathContains}'\n`);
+        log(`[RenameTrigger] Sonarr enabled: ${settings.sonarr.enabled}, path check: '${settings.sonarr.pathContains}'\n`);
         return response;
     }
 
-    const context = createContext(request, log, path, settings);
-    const { ids } = context;
+    // One object so the per-service helpers take a context instead of six args.
+    const ids = extractIds(path);
+    const context = {
+        request, log, path, ids, refreshFirst: settings.refreshFirst, rescanWaitMs: settings.rescanWaitMs,
+    };
 
     log(`[RenameTrigger] Detected IDs → imdb:${ids.imdb || '-'} tmdb:${ids.tmdb || '-'} tvdb:${ids.tvdb || '-'}\n`);
 
@@ -529,3 +487,6 @@ const plugin = (file, librarySettings, inputs, otherArguments) => {
 
 module.exports.details = details;
 module.exports.plugin = plugin;
+// Exported for the tests: the wait parser has enough edge cases (Tdarr's casts,
+// mistyped values, an explicit 0) to be worth asserting without a full run.
+module.exports.parseRescanWaitSeconds = parseRescanWaitSeconds;

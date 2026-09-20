@@ -28,9 +28,6 @@
     "url": "https://github.com/Rovey/Tdarr-arr-rename-trigger-plugin/issues"
   },
   "homepage": "https://github.com/Rovey/Tdarr-arr-rename-trigger-plugin#readme",
-  "dependencies": {
-    "sync-request": "^6.1.0"
-  },
   "engines": {
     "node": ">=14.0.0"
   }
