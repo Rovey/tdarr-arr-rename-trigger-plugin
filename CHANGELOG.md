@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Versions 1.1.0, 1.3.0 and 1.4.0 were never released under a tag of their own — their changes first shipped in [1.5.0], so those headings carry no release link.
 
+## [1.6.1] - 2026-12-08
+
+### Fixed
+- When neither the file path nor an ID matched, Sonarr's log line listed the IDs as `tvdb/tmdb/imdb` while the lookup actually tries them as `tvdb/imdb/tmdb`. The line now names them in the order they are tried.
+
+### Changed
+- Internal: the plugin is 39 lines shorter with the same behaviour. One-caller helpers are inlined, the per-service ID lookups share a single `findById`, and the path lookups use `Array.find`. Log output and API calls are otherwise unchanged; the test assertions on `infoLog` cover this.
+- `package.json` no longer lists `sync-request`. Tdarr installs it from the plugin's own `module.exports.dependencies`, and the tests mock it.
+- The test suite is consolidated to 19 tests: the input-casting cases now assert `parseRescanWaitSeconds` directly instead of driving the full harness once per value.
+
+### Added
+- CI: GitHub Actions runs a syntax check and `npm test` on every push to `main` and on pull requests.
+- The README is rewritten as a project page.
+
 ## [1.6.0] - 2026-09-20
 
 ### Changed
@@ -107,6 +121,7 @@ Versions 1.1.0, 1.3.0 and 1.4.0 were never released under a tag of their own —
 - Uses movieIds/seriesIds arrays for command parameters (verified against Radarr source code)
 - ID extraction from file paths: IMDB (tt\d+), TMDB (tmdbid-\d+), TVDB (tvdbid-\d+)
 
+[1.6.1]: https://github.com/Rovey/tdarr-arr-rename-trigger-plugin/releases/tag/v1.6.1
 [1.6.0]: https://github.com/Rovey/tdarr-arr-rename-trigger-plugin/releases/tag/v1.6.0
 [1.5.1]: https://github.com/Rovey/tdarr-arr-rename-trigger-plugin/releases/tag/v1.5.1
 [1.5.0]: https://github.com/Rovey/tdarr-arr-rename-trigger-plugin/releases/tag/v1.5.0
