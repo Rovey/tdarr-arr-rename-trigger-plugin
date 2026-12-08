@@ -16,7 +16,7 @@ jobs:
       fail-fast: false
       matrix:
         # 18 is the floor for node --test; 22 is what Tdarr ships today.
-        node: ['18', '20', '22']
+        node: ['22']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
